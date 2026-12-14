@@ -9,14 +9,17 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  attachmentDigest,
   buildPrompt,
   describeLabel,
+  findImageRef,
   imagesOf,
   imagesOfEvent,
   live,
   looksLikePath,
   outputText,
   recentImage,
+  sniffImageBytes,
   sniffMediaType,
 } from '../lib/pure.js';
 
@@ -186,4 +189,41 @@ test('describeLabel: truncates long questions within the budget', () => {
   assert.equal(describeLabel('vision', 'y'.repeat(40), 40), `vision: ${'y'.repeat(40)}`);
   // One over the budget truncates and keeps the ellipsis inside the budget.
   assert.equal(describeLabel('vision', 'z'.repeat(41), 40), `vision: ${'z'.repeat(39)}…`);
+});
+
+test('attachmentDigest: accepts bare and prefixed digests, rejects anything else', () => {
+  const hex = 'a'.repeat(64);
+  assert.equal(attachmentDigest(hex), hex);
+  assert.equal(attachmentDigest(`sha256:${hex}`), hex);
+  assert.equal(attachmentDigest(`  sha256:${hex}  `), hex);
+  assert.equal(attachmentDigest('f'.repeat(63)), undefined);
+  assert.equal(attachmentDigest('f'.repeat(65)), undefined);
+  assert.equal(attachmentDigest('g'.repeat(64)), undefined);
+  assert.equal(attachmentDigest(''), undefined);
+  assert.equal(attachmentDigest(undefined), undefined);
+});
+
+test('sniffImageBytes: names png/jpeg/gif/webp by magic bytes', () => {
+  assert.equal(sniffImageBytes(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), 'image/png');
+  assert.equal(sniffImageBytes(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0])), 'image/jpeg');
+  assert.equal(sniffImageBytes(Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])), 'image/gif');
+  const webp = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+  assert.equal(sniffImageBytes(webp), 'image/webp');
+  assert.equal(sniffImageBytes(Uint8Array.from([1, 2, 3])), undefined);
+  assert.equal(sniffImageBytes(new Uint8Array(0)), undefined);
+});
+
+test('findImageRef: recovers a complete reference from the conversation by digest', () => {
+  const hex = 'b'.repeat(64);
+  const ref = { attachmentId: `sha256:${hex}`, mediaType: 'image/png', bytes: 12, width: 2, height: 3 };
+  const session = {
+    snapshotEvents: () => [
+      { type: 'user/message', data: { content: [{ type: 'image', attachment: ref }] } },
+    ],
+  };
+  assert.deepEqual(findImageRef(session, hex), ref);
+  assert.equal(findImageRef(session, 'c'.repeat(64)), undefined);
+  assert.equal(findImageRef({ snapshotEvents: () => [] }, hex), undefined);
+  assert.equal(findImageRef(undefined, hex), undefined);
+  assert.equal(findImageRef({ snapshotEvents: () => { throw new Error('boom'); } }, hex), undefined);
 });
